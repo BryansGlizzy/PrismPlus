@@ -1,3 +1,28 @@
+# PrismPlus
+
+**PrismPlus** is a modernized fork of [Prism Launcher](https://github.com/PrismLauncher/PrismLauncher) featuring sleek **Apple Liquid Glass** glassmorphism theming and a built-in **standard Git repository modpack importer**.
+
+> This project is an independent fork of Prism Launcher and is **not** endorsed by or affiliated with the Prism Launcher project.
+
+## What's Changed in PrismPlus
+
+- **Apple Liquid Glass Theming (Default on Fresh Installs)**
+  - Added two built-in glassmorphism themes: **Apple Glass (Dark)** (`glass_dark`) and **Apple Glass (Light)** (`glass_light`), automatically selected on fresh installs based on your OS color scheme.
+  - Translucent layered glass surfaces, 1px specular borders, rounded squircle controls, Apple system blue accents, floating thin scrollbars, and frosted menus/dialogs.
+- **Overhauled Instance Grid & Cards**
+  - Replaced legacy flat tiles with rounded frosted-glass instance cards featuring top specular highlights, frosted icon tiles, smooth mouse-over hover elevation, and luminous selection accents.
+  - Added an ambient multi-radial Liquid Glass canvas backdrop, modernized empty-state welcome card, and fading glass group dividers.
+- **Standard Git Repository Modpack Importer (`Add Instance → Git Repository`)**
+  - Install modpacks directly from any GitHub, GitLab, Codeberg, Gitea, self-hosted, or local Git repository — with branch/tag and monorepo subdirectory support (including auto-parsing `/tree/<branch>/<subdir>` URLs).
+  - Supports our standard [`prismpack.json`](GIT_MODPACK_SPEC.md) manifest (Minecraft version, Fabric/NeoForge/Forge/Quilt loader, `overrides/`, remote `mods`/`files` with SHA256/SHA512/SHA1 checksums) plus zero-config auto-detection for unpacked Modrinth (`modrinth.index.json`), CurseForge (`manifest.json`), Prism/MultiMC (`instance.cfg`), single `.mrpack` archives, and raw `mods/` + `config/` repos.
+  - Uses shallow `git clone` when `git` is available, with automatic HTTPS ZIP archive fallback for GitHub, GitLab, and Codeberg.
+- **Prebaked Windows x64 Releases**
+  - Automated Windows x64 portable `.zip` and installer `.exe` builds published via [GitHub Releases](https://github.com/BryansGlizzy/PrismPlus/releases).
+
+---
+
+## Upstream Prism Launcher README
+
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="/program_info/org.prismlauncher.PrismLauncher.logo-darkmode.svg">
