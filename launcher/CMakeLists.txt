@@ -852,6 +852,10 @@ SET(LAUNCHER_SOURCES
     ui/themes/CustomTheme.h
     ui/themes/DarkTheme.cpp
     ui/themes/DarkTheme.h
+    ui/themes/GlassDarkTheme.cpp
+    ui/themes/GlassDarkTheme.h
+    ui/themes/GlassLightTheme.cpp
+    ui/themes/GlassLightTheme.h
     ui/themes/ITheme.cpp
     ui/themes/ITheme.h
     ui/themes/HintOverrideProxyStyle.cpp
@@ -1019,6 +1023,10 @@ SET(LAUNCHER_SOURCES
 
     ui/pages/modplatform/ImportPage.cpp
     ui/pages/modplatform/ImportPage.h
+    ui/pages/modplatform/gitrepo/GitRepoPage.cpp
+    ui/pages/modplatform/gitrepo/GitRepoPage.h
+    modplatform/gitrepo/GitModpackImportTask.cpp
+    modplatform/gitrepo/GitModpackImportTask.h
 
     ui/pages/modplatform/OptionalModDialog.cpp
     ui/pages/modplatform/OptionalModDialog.h

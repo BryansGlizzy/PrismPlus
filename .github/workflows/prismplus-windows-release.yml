@@ -1,0 +1,118 @@
+name: PrismPlus Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: Release tag name (e.g. v1.0.0)
+        type: string
+        default: v1.0.0
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-windows:
+    name: Build PrismPlus (Windows x64)
+    runs-on: windows-2022
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      ARTIFACT_NAME: Windows-MSVC-Qt6
+      BUILD_PLATFORM: official
+      BUILD_TYPE: Release
+      CMAKE_PRESET: ci
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Setup dependencies
+        id: setup-dependencies
+        uses: ./.github/actions/setup-dependencies
+        with:
+          build-type: ${{ env.BUILD_TYPE }}
+          artifact-name: Windows-MSVC
+          vcvars-arch: amd64
+          qt-version: 6.11.2
+
+      - name: Configure project
+        run: |
+          cmake --preset "$CMAKE_PRESET" -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET"
+
+      - name: Run build
+        run: |
+          cmake --build --preset "$CMAKE_PRESET" --config "$BUILD_TYPE"
+
+      - name: Run tests
+        run: |
+          ctest --preset "$CMAKE_PRESET" --build-config "$BUILD_TYPE"
+
+      - name: Determine release version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ inputs.release-tag || 'v1.0.0' }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Package (Windows)
+        uses: ./.github/actions/package/windows
+        env:
+          CI_HAS_ACCESS_TO_AZURE: ""
+        with:
+          version: ${{ steps.version.outputs.tag }}
+          build-type: ${{ steps.setup-dependencies.outputs.build-type }}
+          artifact-name: Windows-MSVC
+          azure-client-id: ""
+          azure-tenant-id: ""
+          azure-subscription-id: ""
+
+      - name: Create PrismPlus Windows Release Archives
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+
+          Compress-Archive -Path "install-portable\*" -DestinationPath "release-assets\PrismPlus-Windows-x64-Portable-$tag.zip" -CompressionLevel Optimal
+          Compress-Archive -Path "install\*" -DestinationPath "release-assets\PrismPlus-Windows-x64-$tag.zip" -CompressionLevel Optimal
+
+          if (Test-Path "PrismLauncher-Setup.exe") {
+            Copy-Item "PrismLauncher-Setup.exe" "release-assets\PrismPlus-Windows-x64-Setup-$tag.exe"
+          }
+
+          Get-ChildItem release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3.1.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: PrismPlus ${{ steps.version.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## PrismPlus ${{ steps.version.outputs.tag }} (Windows x64)
+
+            ### Highlights
+            - **Apple Liquid Glass Theming** (`Apple Glass (Dark)` and `Apple Glass (Light)`) with frosted glass instance cards, hover glows, and ambient mesh backdrop.
+            - **Git Repository Modpack Importer** (**Add Instance -> Git Repository**) supporting `prismpack.json`, unpacked Modrinth/CurseForge/Prism repos, `.mrpack` files, and raw `mods/` + `config/` repos.
+
+            ### Downloads
+            - **Portable (Recommended)**: Download `PrismPlus-Windows-x64-Portable-${{ steps.version.outputs.tag }}.zip`, extract, and run `prismlauncher.exe`.
+            - **Installer**: Run `PrismPlus-Windows-x64-Setup-${{ steps.version.outputs.tag }}.exe`.
+          files: |
+            release-assets/*

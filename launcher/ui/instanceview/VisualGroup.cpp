@@ -220,18 +220,18 @@ void VisualGroup::drawHeader(QPainter* painter, const QStyleOptionViewItem& opti
 
     // BEGIN: horizontal line
     {
-        penColor.setAlphaF(0.05f);
-        pen.setColor(penColor);
-        painter->setPen(pen);
-        // startPoint is left + arrow + text + space
         const int startPoint = optRect.left() + fontMetrics.height() +
                                fontMetrics.size(Qt::AlignLeft | Qt::AlignVCenter, textToDraw).width() + 20 + (hasIcon ? iconSize + 3 : 0);
-        painter->setRenderHint(QPainter::Antialiasing, false);
-        QPolygon polygon;
-        // for some reason the height (yPos) doesn't look centered, so we are adding 1 to the center height
         const int lineHeight = centerHeight + 1;
-        polygon << QPoint(startPoint, lineHeight) << QPoint(optRect.right() - 3, lineHeight);
-        painter->drawPolyline(polygon);
+        QLinearGradient lineGrad(startPoint, lineHeight, optRect.right() - 4, lineHeight);
+        QColor lineColor = option.palette.text().color();
+        lineColor.setAlphaF(0.18f);
+        lineGrad.setColorAt(0.0, lineColor);
+        lineColor.setAlphaF(0.02f);
+        lineGrad.setColorAt(1.0, lineColor);
+        painter->setPen(QPen(QBrush(lineGrad), 1.5));
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->drawLine(QPoint(startPoint, lineHeight), QPoint(optRect.right() - 4, lineHeight));
     }
     // END: horizontal line
 }

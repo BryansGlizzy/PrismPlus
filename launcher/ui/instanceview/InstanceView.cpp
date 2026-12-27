@@ -44,7 +44,9 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPersistentModelIndex>
+#include <QRadialGradient>
 #include <QScrollBar>
 #include <QtMath>
 
@@ -61,6 +63,7 @@ InstanceView::InstanceView(QWidget* parent) : QAbstractItemView(parent)
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setAcceptDrops(true);
     setAutoScroll(true);
+    viewport()->setMouseTracking(true);
     setPaintCat(APPLICATION->settings()->get("TheCat").toBool());
     connect(verticalScrollBar(), &QScrollBar::valueChanged, viewport(), QOverload<>::of(&QWidget::update));
     connect(horizontalScrollBar(), &QScrollBar::valueChanged, viewport(), QOverload<>::of(&QWidget::update));
@@ -314,6 +317,12 @@ void InstanceView::mouseMoveEvent(QMouseEvent* event)
     QPoint visualPos = event->pos();
     QPoint geometryPos = event->pos() + offset();
 
+    QModelIndex hovered = indexAt(visualPos);
+    if (hovered != m_hoveredIndex) {
+        m_hoveredIndex = hovered;
+        viewport()->update();
+    }
+
     if (state() == ExpandingState || state() == CollapsingState) {
         return;
     }
@@ -442,11 +451,67 @@ void InstanceView::setPaintCat(bool visible)
     }
 }
 
+void InstanceView::leaveEvent(QEvent* event)
+{
+    if (m_hoveredIndex.isValid()) {
+        m_hoveredIndex = QPersistentModelIndex();
+        viewport()->update();
+    }
+    QAbstractItemView::leaveEvent(event);
+}
+
 void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
 {
     executeDelayedItemsLayout();
 
     QPainter painter(this->viewport());
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRect vpRect = this->viewport()->rect();
+    const QString activeTheme = APPLICATION->settings()->get("ApplicationTheme").toString();
+    const bool isGlassDark = (activeTheme == QStringLiteral("glass_dark"));
+    const bool isGlassLight = (activeTheme == QStringLiteral("glass_light"));
+
+    if (isGlassDark || isGlassLight) {
+        painter.save();
+        if (isGlassDark) {
+            QLinearGradient bg(vpRect.topLeft(), vpRect.bottomRight());
+            bg.setColorAt(0.0, QColor(12, 16, 28));
+            bg.setColorAt(0.5, QColor(16, 21, 36));
+            bg.setColorAt(1.0, QColor(10, 14, 24));
+            painter.fillRect(vpRect, bg);
+
+            // Soft ambient Liquid Glass aurora glows
+            QRadialGradient glow1(vpRect.width() * 0.18, vpRect.height() * 0.15, qMax(vpRect.width(), vpRect.height()) * 0.55);
+            glow1.setColorAt(0.0, QColor(10, 132, 255, 42));
+            glow1.setColorAt(0.5, QColor(90, 200, 250, 16));
+            glow1.setColorAt(1.0, Qt::transparent);
+            painter.fillRect(vpRect, glow1);
+
+            QRadialGradient glow2(vpRect.width() * 0.85, vpRect.height() * 0.82, qMax(vpRect.width(), vpRect.height()) * 0.50);
+            glow2.setColorAt(0.0, QColor(138, 92, 246, 36));
+            glow2.setColorAt(0.55, QColor(45, 110, 220, 14));
+            glow2.setColorAt(1.0, Qt::transparent);
+            painter.fillRect(vpRect, glow2);
+        } else {
+            QLinearGradient bg(vpRect.topLeft(), vpRect.bottomRight());
+            bg.setColorAt(0.0, QColor(232, 240, 252));
+            bg.setColorAt(0.5, QColor(244, 247, 253));
+            bg.setColorAt(1.0, QColor(226, 236, 250));
+            painter.fillRect(vpRect, bg);
+
+            QRadialGradient glow1(vpRect.width() * 0.20, vpRect.height() * 0.18, qMax(vpRect.width(), vpRect.height()) * 0.55);
+            glow1.setColorAt(0.0, QColor(0, 122, 255, 28));
+            glow1.setColorAt(1.0, Qt::transparent);
+            painter.fillRect(vpRect, glow1);
+
+            QRadialGradient glow2(vpRect.width() * 0.82, vpRect.height() * 0.80, qMax(vpRect.width(), vpRect.height()) * 0.50);
+            glow2.setColorAt(0.0, QColor(175, 130, 255, 24));
+            glow2.setColorAt(1.0, Qt::transparent);
+            painter.fillRect(vpRect, glow2);
+        }
+        painter.restore();
+    }
 
     if (m_cat) {
         m_cat->paint(&painter, this->viewport()->rect());
@@ -458,41 +523,55 @@ void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
 
     if (model()->rowCount() == 0) {
         painter.save();
-        QString emptyString = tr("Welcome!") + "\n" + tr("Click \"Add Instance\" to get started.");
-
-        // calculate the rect for the overlay
         painter.setRenderHint(QPainter::Antialiasing, true);
-        QFont font("sans", 20);
-        font.setBold(true);
+
+        const QString titleText = tr("Welcome to PrismPlus");
+        const QString subtitleText = tr("Click \"Add Instance\" to create an instance or import a modpack from a Git repository.");
 
         QRect bounds = viewport()->geometry();
         bounds.moveTop(0);
-        auto innerBounds = bounds;
-        innerBounds.adjust(10, 10, -10, -10);
 
-        QColor background = QApplication::palette().color(QPalette::WindowText);
-        QColor foreground = QApplication::palette().color(QPalette::Base);
-        foreground.setAlpha(190);
-        painter.setFont(font);
-        auto fontMetrics = painter.fontMetrics();
-        auto textRect = fontMetrics.boundingRect(innerBounds, Qt::AlignHCenter | Qt::TextWordWrap, emptyString);
-        textRect.moveCenter(bounds.center());
+        const int cardWidth = qMin(460, bounds.width() - 48);
+        const int cardHeight = 136;
+        QRectF cardRect(bounds.center().x() - cardWidth / 2.0, bounds.center().y() - cardHeight / 2.0, cardWidth, cardHeight);
 
-        auto wrapRect = textRect;
-        wrapRect.adjust(-10, -10, 10, 10);
-
-        // check if we are allowed to draw in our area
-        if (!event->rect().intersects(wrapRect)) {
+        if (!event->rect().intersects(cardRect.toAlignedRect())) {
+            painter.restore();
             return;
         }
 
-        painter.setBrush(QBrush(background));
-        painter.setPen(foreground);
-        painter.drawRoundedRect(wrapRect, 5.0, 5.0);
+        // Frosted glass empty-state card
+        QPainterPath cardPath;
+        cardPath.addRoundedRect(cardRect, 20.0, 20.0);
 
-        painter.setPen(foreground);
-        painter.setFont(font);
-        painter.drawText(textRect, Qt::AlignHCenter | Qt::TextWordWrap, emptyString);
+        const bool darkSurface = isGlassDark || (QApplication::palette().color(QPalette::Window).lightness() < 128);
+        QLinearGradient cardFill(cardRect.topLeft(), cardRect.bottomLeft());
+        if (darkSurface) {
+            cardFill.setColorAt(0.0, QColor(255, 255, 255, 26));
+            cardFill.setColorAt(1.0, QColor(255, 255, 255, 10));
+        } else {
+            cardFill.setColorAt(0.0, QColor(255, 255, 255, 225));
+            cardFill.setColorAt(1.0, QColor(245, 248, 255, 185));
+        }
+        painter.fillPath(cardPath, cardFill);
+
+        painter.setPen(QPen(darkSurface ? QColor(255, 255, 255, 48) : QColor(20, 35, 70, 34), 1.2));
+        painter.drawPath(cardPath);
+
+        QFont titleFont = QApplication::font();
+        titleFont.setPointSize(16);
+        titleFont.setBold(true);
+        painter.setFont(titleFont);
+        painter.setPen(darkSurface ? QColor(245, 248, 255) : QColor(22, 26, 36));
+        QRectF titleRect = cardRect.adjusted(24, 24, -24, -64);
+        painter.drawText(titleRect, Qt::AlignHCenter | Qt::AlignVCenter, titleText);
+
+        QFont subFont = QApplication::font();
+        subFont.setPointSize(10);
+        painter.setFont(subFont);
+        painter.setPen(darkSurface ? QColor(200, 212, 232, 210) : QColor(65, 78, 102, 215));
+        QRectF subRect = cardRect.adjusted(28, 66, -28, -20);
+        painter.drawText(subRect, Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, subtitleText);
 
         painter.restore();
         return;
@@ -527,6 +606,11 @@ void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
             option.state &= ~QStyle::State_Selected;
         }
         option.state |= (index == currentIndex()) ? QStyle::State_HasFocus : QStyle::State_None;
+        if (index == m_hoveredIndex) {
+            option.state |= QStyle::State_MouseOver;
+        } else {
+            option.state &= ~QStyle::State_MouseOver;
+        }
         if (!(flags & Qt::ItemIsEnabled)) {
             option.state &= ~QStyle::State_Enabled;
         }

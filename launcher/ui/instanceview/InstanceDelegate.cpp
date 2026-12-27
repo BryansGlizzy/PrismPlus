@@ -36,7 +36,9 @@
 #include "InstanceDelegate.h"
 #include <QApplication>
 #include <QDebug>
+#include <QLinearGradient>
 #include <QPainter>
+#include <QPainterPath>
 #include <QTextLayout>
 #include <QTextOption>
 #include <QtMath>
@@ -71,13 +73,69 @@ ListViewDelegate::ListViewDelegate(QObject* parent) : QStyledItemDelegate(parent
 
 void drawSelectionRect(QPainter* painter, const QStyleOptionViewItem& option, const QRect& rect)
 {
-    if ((option.state & QStyle::State_Selected))
-        painter->fillRect(rect, option.palette.brush(QPalette::Highlight));
-    else {
-        QColor backgroundColor = option.palette.color(QPalette::Window);
-        backgroundColor.setAlpha(160);
-        painter->fillRect(rect, QBrush(backgroundColor));
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF cardRect = QRectF(rect).adjusted(1.0, 1.0, -1.0, -1.0);
+    const qreal radius = 16.0;
+    QPainterPath cardPath;
+    cardPath.addRoundedRect(cardRect, radius, radius);
+
+    const bool isSelected = (option.state & QStyle::State_Selected);
+    const bool isHovered = (option.state & QStyle::State_MouseOver);
+    const bool isDark = option.palette.color(QPalette::Window).lightness() < 128;
+
+    QLinearGradient fill(cardRect.topLeft(), cardRect.bottomLeft());
+    QColor borderColor;
+    qreal borderWidth = 1.0;
+
+    if (isSelected) {
+        QColor accent = option.palette.color(QPalette::Highlight);
+        QColor top = accent;
+        top.setAlpha(isDark ? 105 : 68);
+        QColor bot = accent;
+        bot.setAlpha(isDark ? 64 : 38);
+        fill.setColorAt(0.0, top);
+        fill.setColorAt(1.0, bot);
+        borderColor = accent.lighter(isDark ? 135 : 105);
+        borderColor.setAlpha(220);
+        borderWidth = 1.6;
+    } else if (isHovered) {
+        if (isDark) {
+            fill.setColorAt(0.0, QColor(255, 255, 255, 34));
+            fill.setColorAt(1.0, QColor(255, 255, 255, 16));
+            borderColor = QColor(255, 255, 255, 76);
+        } else {
+            fill.setColorAt(0.0, QColor(255, 255, 255, 238));
+            fill.setColorAt(1.0, QColor(240, 246, 255, 210));
+            borderColor = QColor(0, 122, 255, 105);
+        }
+        borderWidth = 1.2;
+    } else {
+        if (isDark) {
+            fill.setColorAt(0.0, QColor(255, 255, 255, 20));
+            fill.setColorAt(1.0, QColor(255, 255, 255, 8));
+            borderColor = QColor(255, 255, 255, 34);
+        } else {
+            fill.setColorAt(0.0, QColor(255, 255, 255, 205));
+            fill.setColorAt(1.0, QColor(244, 248, 255, 165));
+            borderColor = QColor(20, 35, 70, 28);
+        }
     }
+
+    painter->fillPath(cardPath, fill);
+
+    // Subtle specular top-edge liquid glass highlight
+    QRectF highlightRect = cardRect.adjusted(10.0, 1.0, -10.0, -cardRect.height() + 2.5);
+    QLinearGradient sheen(highlightRect.topLeft(), highlightRect.topRight());
+    sheen.setColorAt(0.0, Qt::transparent);
+    sheen.setColorAt(0.5, QColor(255, 255, 255, isDark ? (isSelected ? 120 : 65) : 210));
+    sheen.setColorAt(1.0, Qt::transparent);
+    painter->fillRect(highlightRect, sheen);
+
+    painter->setPen(QPen(borderColor, borderWidth));
+    painter->drawPath(cardPath);
+    painter->restore();
 }
 
 void drawBadges(QPainter* painter, const QStyleOptionViewItem& option, BaseInstance* instance, QIcon::Mode mode, QIcon::State state)
@@ -122,8 +180,8 @@ static QSize viewItemTextSize(const QStyleOptionViewItem* option)
     textLayout.setTextOption(textOption);
     textLayout.setFont(option->font);
     textLayout.setText(option->text);
-    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, option, option->widget) + 1;
-    QRect bounds(0, 0, 100 - 2 * textMargin, 600);
+    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, option, option->widget) + 8;
+    QRect bounds(0, 0, 126 - 2 * textMargin, 600);
     qreal height = 0, widthUsed = 0;
     viewItemTextLayout(textLayout, bounds.width(), height, widthUsed);
     const QSize size(qCeil(widthUsed), qCeil(height));
@@ -135,6 +193,7 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     QStyleOptionViewItem opt = option;
     initStyleOption(&opt, index);
     painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setClipRect(opt.rect);
 
     opt.features |= QStyleOptionViewItem::WrapText;
@@ -144,18 +203,25 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
 
     QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
 
-    const int iconSize = 48;
-    QRect iconbox = opt.rect;
-    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, 0, opt.widget) + 1;
+    const int topPadding = 12;
+    const int iconSize = 54;
+    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, 0, opt.widget) + 8;
+
+    // Draw full rounded glass card background
+    drawSelectionRect(painter, opt, opt.rect);
+
+    QRect iconbox(opt.rect.left() + (opt.rect.width() - iconSize) / 2, opt.rect.top() + topPadding, iconSize, iconSize);
     QRect textRect = opt.rect;
-    QRect textHighlightRect = textRect;
-    // clip the decoration on top, remove width padding
-    textRect.adjust(textMargin, iconSize + textMargin + 5, -textMargin, 0);
+    textRect.adjust(textMargin, topPadding + iconSize + 8, -textMargin, -8);
 
-    textHighlightRect.adjust(0, iconSize + 5, 0, 0);
-
-    // draw background
-    drawSelectionRect(painter, opt, textHighlightRect);
+    // Subtle frosted icon backing
+    {
+        const bool isDark = opt.palette.color(QPalette::Window).lightness() < 128;
+        QRectF iconTile = QRectF(iconbox).adjusted(-5, -5, 5, 5);
+        QPainterPath tilePath;
+        tilePath.addRoundedRect(iconTile, 12.0, 12.0);
+        painter->fillPath(tilePath, isDark ? QColor(255, 255, 255, 14) : QColor(20, 35, 70, 12));
+    }
 
     // icon mode and state, also used for badges
     QIcon::Mode mode = QIcon::Normal;
@@ -167,7 +233,6 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
 
     // draw the icon
     {
-        iconbox.setHeight(iconSize);
         opt.icon.paint(painter, iconbox, Qt::AlignCenter, mode, state);
     }
     // set the text colors
@@ -175,7 +240,8 @@ void ListViewDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
     if (cg == QPalette::Normal && !(opt.state & QStyle::State_Active))
         cg = QPalette::Inactive;
     if (opt.state & QStyle::State_Selected) {
-        painter->setPen(opt.palette.color(cg, QPalette::HighlightedText));
+        const bool isDark = opt.palette.color(QPalette::Window).lightness() < 128;
+        painter->setPen(isDark ? QColor(255, 255, 255) : opt.palette.color(cg, QPalette::Text));
     } else {
         painter->setPen(opt.palette.color(cg, QPalette::Text));
     }
@@ -220,13 +286,10 @@ QSize ListViewDelegate::sizeHint(const QStyleOptionViewItem& option, const QMode
     opt.textElideMode = Qt::ElideRight;
     opt.displayAlignment = Qt::AlignTop | Qt::AlignHCenter;
 
-    QStyle* style = opt.widget ? opt.widget->style() : QApplication::style();
-    const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &option, opt.widget) + 1;
-    int height = 48 + textMargin * 2 + 5;  // TODO: turn constants into variables
+    int height = 12 + 54 + 8 + 10;
     QSize szz = viewItemTextSize(&opt);
     height += szz.height();
-    // FIXME: maybe the icon items could scale and keep proportions?
-    QSize sz(100, height);
+    QSize sz(126, qMax(height, 118));
     return sz;
 }
 
@@ -263,9 +326,9 @@ void ListViewDelegate::updateEditorGeometry(QWidget* editor,
                                             const QStyleOptionViewItem& option,
                                             [[maybe_unused]] const QModelIndex& index) const
 {
-    const int iconSize = 48;
+    const int iconSize = 54;
     QRect textRect = option.rect;
-    textRect.adjust(0, iconSize + 5, 0, 0);
+    textRect.adjust(6, 12 + iconSize + 6, -6, -6);
     editor->setGeometry(textRect);
 }
 

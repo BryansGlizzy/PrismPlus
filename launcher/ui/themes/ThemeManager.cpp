@@ -30,6 +30,8 @@
 #include "ui/themes/CatPack.h"
 #include "ui/themes/CustomTheme.h"
 #include "ui/themes/DarkTheme.h"
+#include "ui/themes/GlassDarkTheme.h"
+#include "ui/themes/GlassLightTheme.h"
 #include "ui/themes/SystemTheme.h"
 
 #include "Application.h"
@@ -142,6 +144,8 @@ void ThemeManager::initializeIcons()
 void ThemeManager::initializeWidgets()
 {
     themeDebugLog() << "<> Initializing Widget Themes";
+    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<GlassDarkTheme>());
+    themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<GlassLightTheme>());
     themeDebugLog() << "Loading Built-in Theme:" << addTheme(std::make_unique<SystemTheme>(m_defaultStyle, m_defaultPalette, true));
     auto darkThemeId = addTheme(std::make_unique<DarkTheme>());
     themeDebugLog() << "Loading Built-in Theme:" << darkThemeId;
