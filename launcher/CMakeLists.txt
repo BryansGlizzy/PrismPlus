@@ -172,6 +172,8 @@ set(MAC_UPDATE_SOURCES
 set(PRISM_UPDATE_SOURCES
     updater/PrismExternalUpdater.h
     updater/PrismExternalUpdater.cpp
+    updater/GitHubReleaseUpdater.h
+    updater/GitHubReleaseUpdater.cpp
 )
 
 # Backend for the news bar... there's usually no news.

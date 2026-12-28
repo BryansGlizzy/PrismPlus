@@ -16,6 +16,10 @@
   - Install modpacks directly from any GitHub, GitLab, Codeberg, Gitea, self-hosted, or local Git repository — with branch/tag and monorepo subdirectory support (including auto-parsing `/tree/<branch>/<subdir>` URLs).
   - Supports our standard [`prismpack.json`](GIT_MODPACK_SPEC.md) manifest (Minecraft version, Fabric/NeoForge/Forge/Quilt loader, `overrides/`, remote `mods`/`files` with SHA256/SHA512/SHA1 checksums) plus zero-config auto-detection for unpacked Modrinth (`modrinth.index.json`), CurseForge (`manifest.json`), Prism/MultiMC (`instance.cfg`), single `.mrpack` archives, and raw `mods/` + `config/` repos.
   - Uses shallow `git clone` when `git` is available, with automatic HTTPS ZIP archive fallback for GitHub, GitLab, and Codeberg.
+  - **In-place Git Modpack Updates (`Edit Instance → Git Modpack`)**: Switch branches/tags or pull the latest commit in-place — automatically diffs and cleans up removed pack files, downloads updated mods, and preserves your `saves/`, `screenshots/`, and personal settings.
+- **Built-in PrismPlus Auto-Updater (GitHub Releases)**
+  - Automatically checks [GitHub Releases](https://github.com/BryansGlizzy/PrismPlus/releases) on startup (and via **Check for Update**) and prompts when a newer release is available.
+  - Supports one-click self-updating for both Windows Portable `.zip` and Setup `.exe` installs (with "Skip This Version" support).
 - **Prebaked Windows x64 Releases**
   - Automated Windows x64 portable `.zip` and installer `.exe` builds published via [GitHub Releases](https://github.com/BryansGlizzy/PrismPlus/releases).
 

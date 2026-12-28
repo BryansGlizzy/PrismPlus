@@ -155,6 +155,7 @@
 #include "updater/MacSparkleUpdater.h"
 #endif
 #else
+#include "updater/GitHubReleaseUpdater.h"
 #include "updater/PrismExternalUpdater.h"
 #endif
 
@@ -1314,11 +1315,7 @@ bool Application::createSetupWizard()
 
 bool Application::updaterEnabled()
 {
-#if defined(Q_OS_MACOS)
-    return BuildConfig.UPDATER_ENABLED;
-#else
-    return BuildConfig.UPDATER_ENABLED && QFileInfo(FS::PathCombine(m_rootPath, updaterBinaryName())).isFile();
-#endif
+    return true;
 }
 
 QString Application::updaterBinaryName()
@@ -1406,14 +1403,8 @@ void Application::performMainStartupAction()
 
     // initialize the updater
     if (updaterEnabled()) {
-        qDebug() << "Initializing updater";
-#ifdef Q_OS_MACOS
-#if defined(SPARKLE_ENABLED)
-        m_updater.reset(new MacSparkleUpdater());
-#endif
-#else
-        m_updater.reset(new PrismExternalUpdater(m_mainWindow, m_rootPath, m_dataPath));
-#endif
+        qDebug() << "Initializing PrismPlus GitHub Releases updater";
+        m_updater.reset(new GitHubReleaseUpdater(m_mainWindow));
         qDebug() << "<> Updater started.";
     }
 

@@ -33,6 +33,7 @@
 #include "Application.h"
 #include "FileSystem.h"
 #include "InstanceImportTask.h"
+#include "InstanceList.h"
 #include "Json.h"
 #include "NullInstance.h"
 #include "QObjectPtr.h"
@@ -152,8 +153,16 @@ ParsedGitRepoUrl GitModpackImportTask::parseGitUrl(const QString& rawInput)
     return out;
 }
 
-GitModpackImportTask::GitModpackImportTask(QString repoUrl, QString branchOrRef, QString subPath, QWidget* parent)
-    : m_repoUrl(std::move(repoUrl)), m_branchOrRef(std::move(branchOrRef)), m_subPath(std::move(subPath)), m_parent(parent)
+GitModpackImportTask::GitModpackImportTask(QString repoUrl,
+                                           QString branchOrRef,
+                                           QString subPath,
+                                           QWidget* parent,
+                                           QString originalInstanceId)
+    : m_repoUrl(std::move(repoUrl))
+    , m_branchOrRef(std::move(branchOrRef))
+    , m_subPath(std::move(subPath))
+    , m_originalInstanceId(std::move(originalInstanceId))
+    , m_parent(parent)
 {}
 
 GitModpackImportTask::~GitModpackImportTask()
@@ -323,6 +332,7 @@ void GitModpackImportTask::startArchiveFallback()
 void GitModpackImportTask::processClonedRepo()
 {
     setStatus(tr("Inspecting repository modpack format..."));
+    m_commitSha = detectGitCommitSha();
 
     QString packRoot = m_cloneDir;
     if (!m_subPath.isEmpty()) {
@@ -387,7 +397,11 @@ void GitModpackImportTask::processClonedRepo()
                   "Expected prismpack.json, modrinth.index.json, manifest.json, instance.cfg, a .mrpack file, or a mods/ folder."));
 }
 
-void GitModpackImportTask::copyDirectoryContents(const QString& srcDir, const QString& dstDir, bool skipGit)
+void GitModpackImportTask::copyDirectoryContents(const QString& srcDir,
+                                                 const QString& dstDir,
+                                                 bool skipGit,
+                                                 QStringList* recordedRelPaths,
+                                                 const QString& relPrefix)
 {
     QDir src(srcDir);
     if (!src.exists()) {
@@ -402,15 +416,110 @@ void GitModpackImportTask::copyDirectoryContents(const QString& srcDir, const QS
             continue;
         }
         const QString target = FS::PathCombine(dstDir, fileName);
+        const QString relPath = relPrefix.isEmpty() ? fileName : (relPrefix + QLatin1Char('/') + fileName);
         if (entry.isDir()) {
-            copyDirectoryContents(entry.absoluteFilePath(), target, skipGit);
+            copyDirectoryContents(entry.absoluteFilePath(), target, skipGit, recordedRelPaths, relPath);
         } else {
             if (QFile::exists(target)) {
                 QFile::remove(target);
             }
             QFile::copy(entry.absoluteFilePath(), target);
+            if (recordedRelPaths != nullptr) {
+                recordedRelPaths->append(relPath);
+            }
         }
     }
+}
+
+QString GitModpackImportTask::detectGitCommitSha() const
+{
+    if (!QDir(FS::PathCombine(m_cloneDir, QStringLiteral(".git"))).exists()) {
+        return {};
+    }
+    const QString gitExe = QStandardPaths::findExecutable(QStringLiteral("git"));
+    if (gitExe.isEmpty()) {
+        return {};
+    }
+    QProcess proc;
+    proc.start(gitExe, { QStringLiteral("-C"), m_cloneDir, QStringLiteral("rev-parse"), QStringLiteral("--short"), QStringLiteral("HEAD") });
+    if (proc.waitForFinished(5000) && proc.exitCode() == 0) {
+        return QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    }
+    return {};
+}
+
+void GitModpackImportTask::saveInstalledManifest(const QStringList& installedRelPaths) const
+{
+    QJsonArray filesArr;
+    for (const auto& p : installedRelPaths) {
+        filesArr.append(p);
+    }
+    QJsonObject root;
+    root.insert(QStringLiteral("repoUrl"), m_repoUrl);
+    root.insert(QStringLiteral("ref"), m_branchOrRef);
+    root.insert(QStringLiteral("commit"), m_commitSha);
+    root.insert(QStringLiteral("files"), filesArr);
+
+    QFile out(FS::PathCombine(m_stagingPath, QStringLiteral(".prismpack-installed.json")));
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    }
+}
+
+void GitModpackImportTask::prepareInPlaceUpdate(const QStringList& newInstalledRelPaths)
+{
+    if (m_originalInstanceId.isEmpty()) {
+        return;
+    }
+    BaseInstance* oldInst = APPLICATION->instances()->getInstanceById(m_originalInstanceId);
+    if (!oldInst) {
+        return;
+    }
+
+    setOverride(true, m_originalInstanceId);
+
+    const QString oldManifestPath = FS::PathCombine(oldInst->instanceRoot(), QStringLiteral(".prismpack-installed.json"));
+    QFile oldFile(oldManifestPath);
+    if (!oldFile.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    const QJsonDocument oldDoc = QJsonDocument::fromJson(oldFile.readAll());
+    if (!oldDoc.isObject()) {
+        return;
+    }
+
+    QSet<QString> newSet(newInstalledRelPaths.cbegin(), newInstalledRelPaths.cend());
+    const QJsonArray oldFiles = oldDoc.object().value(QStringLiteral("files")).toArray();
+    const QDir oldGameDir(oldInst->gameRoot());
+    for (const auto& val : oldFiles) {
+        const QString relPath = val.toString();
+        if (!relPath.isEmpty() && !newSet.contains(relPath) && isSafeRelativePath(relPath)) {
+            scheduleToDelete(m_parent, oldGameDir, relPath, true);
+        }
+    }
+}
+
+void GitModpackImportTask::applyGitMetadata(BaseInstance* instance, const QString& packDisplayName, const QString& packVersion)
+{
+    instance->settings()->registerSetting(QStringLiteral("GitRepoUrl"), QString());
+    instance->settings()->registerSetting(QStringLiteral("GitRepoRef"), QString());
+    instance->settings()->registerSetting(QStringLiteral("GitRepoSubPath"), QString());
+    instance->settings()->set(QStringLiteral("GitRepoUrl"), m_repoUrl);
+    instance->settings()->set(QStringLiteral("GitRepoRef"), m_branchOrRef);
+    instance->settings()->set(QStringLiteral("GitRepoSubPath"), m_subPath);
+
+    const QString versionId = !m_commitSha.isEmpty() ? m_commitSha : (!m_branchOrRef.isEmpty() ? m_branchOrRef : QStringLiteral("HEAD"));
+    QString versionName = packVersion;
+    if (versionName.isEmpty()) {
+        versionName = !m_branchOrRef.isEmpty() ? m_branchOrRef : QStringLiteral("default");
+        if (!m_commitSha.isEmpty()) {
+            versionName += QStringLiteral(" (%1)").arg(m_commitSha);
+        }
+    } else if (!m_commitSha.isEmpty() && !versionName.contains(m_commitSha)) {
+        versionName += QStringLiteral(" (%1)").arg(m_commitSha);
+    }
+
+    instance->setManagedPack(QStringLiteral("git"), m_repoUrl, packDisplayName.isEmpty() ? name() : packDisplayName, versionId, versionName);
 }
 
 void GitModpackImportTask::installRepoIcon(const QString& packRoot, const QString& explicitIconRelPath, BaseInstance* instance)
@@ -508,19 +617,13 @@ void GitModpackImportTask::processPrismPackManifest(const QString& packRoot, con
 
     m_newInstance->setName(name());
     installRepoIcon(packRoot, obj.value(QStringLiteral("icon")).toString().trimmed(), m_newInstance.get());
-
-    // Store Git repo provenance in instance settings
-    m_newInstance->settings()->registerSetting(QStringLiteral("GitRepoUrl"), QString());
-    m_newInstance->settings()->registerSetting(QStringLiteral("GitRepoRef"), QString());
-    m_newInstance->settings()->registerSetting(QStringLiteral("GitRepoSubPath"), QString());
-    m_newInstance->settings()->set(QStringLiteral("GitRepoUrl"), m_repoUrl);
-    m_newInstance->settings()->set(QStringLiteral("GitRepoRef"), m_branchOrRef);
-    m_newInstance->settings()->set(QStringLiteral("GitRepoSubPath"), m_subPath);
-
+    applyGitMetadata(m_newInstance.get(), obj.value(QStringLiteral("name")).toString().trimmed(),
+                     obj.value(QStringLiteral("version")).toString().trimmed());
     m_newInstance->saveNow();
 
     const QString gameRoot = m_newInstance->gameRoot();
     QDir().mkpath(gameRoot);
+    QStringList installedRelPaths;
 
     // Copy overrides directory if present
     const QString overridesRel = obj.value(QStringLiteral("overrides")).toString(QStringLiteral("overrides")).trimmed();
@@ -528,7 +631,7 @@ void GitModpackImportTask::processPrismPackManifest(const QString& packRoot, con
         const QString overridesSrc = FS::PathCombine(packRoot, overridesRel);
         if (QDir(overridesSrc).exists()) {
             setStatus(tr("Copying modpack overrides..."));
-            copyDirectoryContents(overridesSrc, gameRoot, true);
+            copyDirectoryContents(overridesSrc, gameRoot, true, &installedRelPaths);
         }
     }
 
@@ -539,7 +642,7 @@ void GitModpackImportTask::processPrismPackManifest(const QString& packRoot, con
     for (const auto& folder : directFolders) {
         const QString src = FS::PathCombine(packRoot, folder);
         if (QDir(src).exists()) {
-            copyDirectoryContents(src, FS::PathCombine(gameRoot, folder), true);
+            copyDirectoryContents(src, FS::PathCombine(gameRoot, folder), true, &installedRelPaths, folder);
         }
     }
     const QStringList directFiles = { QStringLiteral("options.txt"), QStringLiteral("servers.dat") };
@@ -551,6 +654,7 @@ void GitModpackImportTask::processPrismPackManifest(const QString& packRoot, con
                 QFile::remove(dst);
             }
             QFile::copy(src, dst);
+            installedRelPaths.append(fname);
         }
     }
 
@@ -566,6 +670,18 @@ void GitModpackImportTask::processPrismPackManifest(const QString& packRoot, con
             remoteEntries.append(v);
         }
     }
+
+    for (const auto& val : remoteEntries) {
+        if (val.isObject()) {
+            const QString relPath = val.toObject().value(QStringLiteral("path")).toString().trimmed();
+            if (!relPath.isEmpty()) {
+                installedRelPaths.append(relPath);
+            }
+        }
+    }
+
+    saveInstalledManifest(installedRelPaths);
+    prepareInPlaceUpdate(installedRelPaths);
 
     if (remoteEntries.isEmpty()) {
         emitSucceeded();
@@ -652,6 +768,10 @@ void GitModpackImportTask::processMultiMCDir(const QString& packRoot)
     instance.regenerateUuid();
     instance.setName(name());
     installRepoIcon(packRoot, {}, &instance);
+    applyGitMetadata(&instance, name(), {});
+    if (!m_originalInstanceId.isEmpty()) {
+        setOverride(true, m_originalInstanceId);
+    }
     emitSucceeded();
 }
 
@@ -684,11 +804,16 @@ void GitModpackImportTask::processRawModpackDir(const QString& packRoot)
 
     m_newInstance->setName(name());
     installRepoIcon(packRoot, {}, m_newInstance.get());
+    applyGitMetadata(m_newInstance.get(), name(), {});
     m_newInstance->saveNow();
 
     const QString gameRoot = m_newInstance->gameRoot();
-    copyDirectoryContents(packRoot, gameRoot, true);
+    QStringList installedRelPaths;
+    copyDirectoryContents(packRoot, gameRoot, true, &installedRelPaths);
     QFile::remove(FS::PathCombine(gameRoot, QStringLiteral("mmc-pack.json")));
+    installedRelPaths.removeAll(QStringLiteral("mmc-pack.json"));
+    saveInstalledManifest(installedRelPaths);
+    prepareInPlaceUpdate(installedRelPaths);
 
     emitSucceeded();
 }

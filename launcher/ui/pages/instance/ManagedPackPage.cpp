@@ -13,6 +13,11 @@
 #include <QAbstractItemView>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QStandardPaths>
 #include <memory>
 
 #include "Application.h"
@@ -21,6 +26,9 @@
 #include "InstanceTask.h"
 #include "Markdown.h"
 #include "StringUtils.h"
+#include "modplatform/gitrepo/GitModpackImportTask.h"
+#include "net/ApiRequest.h"
+#include "net/NetJob.h"
 
 #include "ui/InstanceWindow.h"
 #include "ui/dialogs/CustomMessageBox.h"
@@ -33,6 +41,9 @@ ManagedPackPage* ManagedPackPage::createPage(MinecraftInstance* inst, const QStr
     }
     if (type == "flame" && ((APPLICATION->capabilities() & Application::SupportsFlame) != 0U)) {
         return new FlameManagedPackPage(inst, nullptr, parent);
+    }
+    if (type == "git") {
+        return new GitManagedPackPage(inst, nullptr, parent);
     }
 
     return new GenericManagedPackPage(inst, nullptr, parent);
@@ -122,12 +133,17 @@ QString ManagedPackPage::displayName() const
     }
     if (type == "flame") {
         type = "CurseForge";
+    } else if (type == "git") {
+        return tr("Git Modpack");
     }
     return type.replace(0, 1, type[0].toUpper());
 }
 
 QIcon ManagedPackPage::icon() const
 {
+    if (m_inst->getManagedPackType() == "git") {
+        return QIcon::fromTheme("centralmods");
+    }
     return QIcon::fromTheme(m_inst->getManagedPackType());
 }
 
@@ -523,5 +539,226 @@ void ManagedPackPage::updatePack(const QUrl& url, bool trusted, const QString& v
 
     // Run our task then handle the result
     auto didSucceed = runUpdateTask(extracted);
+    onUpdateTaskCompleted(didSucceed);
+}
+
+// GIT REPOSITORY MANAGED PACK
+GitManagedPackPage::GitManagedPackPage(MinecraftInstance* inst, InstanceWindow* instanceWindow, QWidget* parent)
+    : ManagedPackPage(inst, instanceWindow, parent)
+{
+    Q_ASSERT(inst->isManagedPack());
+    ui->updateFromFileButton->hide();
+    ui->updateFromUrlButton->hide();
+
+    connect(ui->versionsComboBox, &QComboBox::currentIndexChanged, this, &GitManagedPackPage::suggestVersion);
+    connect(ui->updateButton, &QPushButton::clicked, this, &GitManagedPackPage::update);
+}
+
+QString GitManagedPackPage::url() const
+{
+    QString repoUrl = m_inst->settings()->get(QStringLiteral("GitRepoUrl")).toString().trimmed();
+    if (repoUrl.isEmpty()) {
+        repoUrl = m_inst->getManagedPackID();
+    }
+    if (repoUrl.endsWith(QStringLiteral(".git"))) {
+        repoUrl.chop(4);
+    }
+    return repoUrl;
+}
+
+void GitManagedPackPage::parseManagedPack()
+{
+    if (m_loaded) {
+        return;
+    }
+
+    QString repoUrl = m_inst->settings()->get(QStringLiteral("GitRepoUrl")).toString().trimmed();
+    if (repoUrl.isEmpty()) {
+        repoUrl = m_inst->getManagedPackID();
+    }
+
+    ui->versionsComboBox->blockSignals(true);
+    ui->versionsComboBox->clear();
+    ui->versionsComboBox->addItem(tr("Checking Git repository for branches & tags..."));
+    ui->versionsComboBox->blockSignals(false);
+    ui->updateButton->setDisabled(true);
+
+    const QString gitExe = QStandardPaths::findExecutable(QStringLiteral("git"));
+    if (!gitExe.isEmpty()) {
+        fetchRefsWithGit(gitExe, repoUrl);
+    } else {
+        fetchRefsFromGitHubApi(repoUrl);
+    }
+}
+
+void GitManagedPackPage::fetchRefsWithGit(const QString& gitExe, const QString& repoUrl)
+{
+    auto* proc = new QProcess(this);
+    connect(proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, proc](int exitCode, QProcess::ExitStatus status) {
+                const QByteArray stdoutData = proc->readAllStandardOutput();
+                proc->deleteLater();
+                if (status != QProcess::NormalExit || exitCode != 0) {
+                    setFailState();
+                    return;
+                }
+
+                QList<GitRefEntry> branches;
+                QList<GitRefEntry> tags;
+                const auto lines = QString::fromUtf8(stdoutData).split('\n', Qt::SkipEmptyParts);
+                for (const auto& line : lines) {
+                    const auto parts = line.split('\t');
+                    if (parts.size() < 2) {
+                        continue;
+                    }
+                    const QString shortSha = parts[0].left(7);
+                    const QString ref = parts[1].trimmed();
+                    if (ref.endsWith(QStringLiteral("^{}"))) {
+                        continue;
+                    }
+                    if (ref.startsWith(QStringLiteral("refs/heads/"))) {
+                        const QString name = ref.mid(11);
+                        branches.append({ tr("branch: %1 (%2)").arg(name, shortSha), name, shortSha });
+                    } else if (ref.startsWith(QStringLiteral("refs/tags/"))) {
+                        const QString name = ref.mid(10);
+                        tags.append({ tr("tag: %1 (%2)").arg(name, shortSha), name, shortSha });
+                    }
+                }
+                std::reverse(tags.begin(), tags.end());
+                QList<GitRefEntry> combined;
+                combined.append(tags);
+                combined.append(branches);
+                populateRefs(combined);
+            });
+
+    proc->start(gitExe, { QStringLiteral("ls-remote"), QStringLiteral("--heads"), QStringLiteral("--tags"), repoUrl });
+}
+
+void GitManagedPackPage::fetchRefsFromGitHubApi(const QString& repoUrl)
+{
+    const auto parsed = GitModpackImportTask::parseGitUrl(repoUrl);
+    if (!parsed.valid || parsed.host != QStringLiteral("github.com") || parsed.ownerRepo.isEmpty()) {
+        QList<GitRefEntry> fallback;
+        const QString savedRef = m_inst->settings()->get(QStringLiteral("GitRepoRef")).toString().trimmed();
+        fallback.append(GitRefEntry{ savedRef.isEmpty() ? tr("Default branch (latest)") : tr("Ref: %1 (latest)").arg(savedRef), savedRef, {} });
+        populateRefs(fallback);
+        return;
+    }
+
+    auto job = makeShared<NetJob>(tr("Fetch GitHub branches"), APPLICATION->network());
+    const QUrl apiUrl(QStringLiteral("https://api.github.com/repos/%1/branches").arg(parsed.ownerRepo));
+    auto [req, response] = Net::ApiRequest::makeByteArray(apiUrl);
+    job->addNetAction(req);
+
+    connect(job.get(), &NetJob::succeeded, this, [this, response] {
+        QList<GitRefEntry> refs;
+        const QJsonDocument doc = QJsonDocument::fromJson(*response);
+        if (doc.isArray()) {
+            for (const auto& val : doc.array()) {
+                const QJsonObject obj = val.toObject();
+                const QString name = obj.value(QStringLiteral("name")).toString();
+                const QString sha = obj.value(QStringLiteral("commit")).toObject().value(QStringLiteral("sha")).toString().left(7);
+                if (!name.isEmpty()) {
+                    refs.append(GitRefEntry{ tr("branch: %1 (%2)").arg(name, sha), name, sha });
+                }
+            }
+        }
+        if (refs.isEmpty()) {
+            refs.append(GitRefEntry{ tr("Default branch (latest)"), {}, {} });
+        }
+        populateRefs(refs);
+    });
+    connect(job.get(), &NetJob::failed, this, [this] { setFailState(); });
+
+    m_fetchJob = job;
+    job->start();
+}
+
+void GitManagedPackPage::populateRefs(const QList<GitRefEntry>& refs)
+{
+    m_refs = refs;
+    if (m_refs.isEmpty()) {
+        m_refs.append(GitRefEntry{ tr("Default branch (latest)"), {}, {} });
+    }
+
+    ui->versionsComboBox->blockSignals(true);
+    ui->versionsComboBox->clear();
+    int selectIdx = 0;
+    const QString savedRef = m_inst->settings()->get(QStringLiteral("GitRepoRef")).toString().trimmed();
+    for (int i = 0; i < m_refs.size(); ++i) {
+        ui->versionsComboBox->addItem(m_refs[i].label, m_refs[i].refName);
+        if (!savedRef.isEmpty() && m_refs[i].refName == savedRef) {
+            selectIdx = i;
+        }
+    }
+    ui->versionsComboBox->setCurrentIndex(selectIdx);
+    ui->versionsComboBox->blockSignals(false);
+
+    m_loaded = true;
+    suggestVersion();
+}
+
+void GitManagedPackPage::suggestVersion()
+{
+    if (!m_loaded || m_refs.isEmpty()) {
+        return;
+    }
+    const int idx = qBound(0, ui->versionsComboBox->currentIndex(), static_cast<int>(m_refs.size()) - 1);
+    const auto& entry = m_refs[idx];
+    const QString currentCommit = m_inst->getManagedPackVersionID();
+
+    QString info = tr("<h3>Git Modpack Sync</h3>"
+                      "<p><b>Repository:</b> <a href=\"%1\">%1</a><br>"
+                      "<b>Installed version:</b> %2<br>"
+                      "<b>Selected target:</b> %3</p>")
+                       .arg(url(), m_inst->getManagedPackVersionName(), entry.label);
+
+    if (!entry.commitSha.isEmpty() && !currentCommit.isEmpty() && entry.commitSha == currentCommit) {
+        info += tr("<p>You are already on this commit (<code>%1</code>). You can still re-sync to restore pack files.</p>")
+                    .arg(currentCommit);
+        ui->updateButton->setText(tr("Re-sync from Git"));
+    } else {
+        info += tr("<p>Updating will pull the selected branch/tag, remove deleted pack files, download updated mods, and preserve your worlds (<code>saves/</code>) and screenshots.</p>");
+        ui->updateButton->setText(tr("Update from Git"));
+    }
+
+    ui->changelogTextBrowser->setHtml(info);
+    ui->updateButton->setDisabled(false);
+}
+
+void GitManagedPackPage::update()
+{
+    if (!m_loaded || m_refs.isEmpty()) {
+        return;
+    }
+    const int idx = qBound(0, ui->versionsComboBox->currentIndex(), static_cast<int>(m_refs.size()) - 1);
+    const auto& entry = m_refs[idx];
+
+    const QString confirmMsg =
+        tr("You are about to update this Git modpack to \"%1\".\n"
+           "Your worlds (saves/) and screenshots will be preserved, while pack mods and overrides will be synced.\n\n"
+           "Continue?")
+            .arg(entry.label);
+
+    auto response = CustomMessageBox::selectable(this, tr("Confirm Git Update"), confirmMsg, QMessageBox::Warning,
+                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes)
+                        ->exec();
+    if (response != QMessageBox::Yes) {
+        return;
+    }
+
+    QString repoUrl = m_inst->settings()->get(QStringLiteral("GitRepoUrl")).toString().trimmed();
+    if (repoUrl.isEmpty()) {
+        repoUrl = m_inst->getManagedPackID();
+    }
+    const QString subPath = m_inst->settings()->get(QStringLiteral("GitRepoSubPath")).toString().trimmed();
+
+    auto* task = new GitModpackImportTask(repoUrl, entry.refName, subPath, this, m_inst->id());
+    task->setName(m_inst->name());
+    task->setGroup(APPLICATION->instances()->getInstanceGroup(m_inst->id()));
+    task->setIcon(m_inst->iconKey());
+    task->setConfirmUpdate(false);
+
+    const bool didSucceed = runUpdateTask(task);
     onUpdateTaskCompleted(didSucceed);
 }

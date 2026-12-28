@@ -45,7 +45,8 @@ class GitModpackImportTask : public InstanceTask {
     explicit GitModpackImportTask(QString repoUrl,
                                   QString branchOrRef = {},
                                   QString subPath = {},
-                                  QWidget* parent = nullptr);
+                                  QWidget* parent = nullptr,
+                                  QString originalInstanceId = {});
     ~GitModpackImportTask() override;
 
     bool abort() override;
@@ -68,13 +69,19 @@ class GitModpackImportTask : public InstanceTask {
     void processRawModpackDir(const QString& packRoot);
 
     void delegateSubTask(Task::Ptr subTask);
-    void copyDirectoryContents(const QString& srcDir, const QString& dstDir, bool skipGit = true);
+    void copyDirectoryContents(const QString& srcDir, const QString& dstDir, bool skipGit = true, QStringList* recordedRelPaths = nullptr, const QString& relPrefix = {});
     void installRepoIcon(const QString& packRoot, const QString& explicitIconRelPath, BaseInstance* instance);
+    QString detectGitCommitSha() const;
+    void saveInstalledManifest(const QStringList& installedRelPaths) const;
+    void prepareInPlaceUpdate(const QStringList& newInstalledRelPaths);
+    void applyGitMetadata(BaseInstance* instance, const QString& packDisplayName, const QString& packVersion);
 
    private:
     QString m_repoUrl;
     QString m_branchOrRef;
     QString m_subPath;
+    QString m_originalInstanceId;
+    QString m_commitSha;
     QWidget* m_parent = nullptr;
 
     std::unique_ptr<QTemporaryDir> m_tempDir;

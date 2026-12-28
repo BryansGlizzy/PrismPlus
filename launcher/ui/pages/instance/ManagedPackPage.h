@@ -157,3 +157,33 @@ class FlameManagedPackPage final : public ManagedPackPage {
 
     ModPlatform::IndexedPack m_pack;
 };
+
+class GitManagedPackPage final : public ManagedPackPage {
+    Q_OBJECT
+
+   public:
+    GitManagedPackPage(MinecraftInstance* inst, InstanceWindow* instanceWindow, QWidget* parent = nullptr);
+    ~GitManagedPackPage() override = default;
+
+    void parseManagedPack() override;
+    QString url() const override;
+    QString helpPage() const override { return "Zip-import"; }
+
+   public slots:
+    void suggestVersion() override;
+    void update() override;
+
+   private:
+    struct GitRefEntry {
+        QString label;
+        QString refName;
+        QString commitSha;
+    };
+
+    void fetchRefsWithGit(const QString& gitExe, const QString& repoUrl);
+    void fetchRefsFromGitHubApi(const QString& repoUrl);
+    void populateRefs(const QList<GitRefEntry>& refs);
+
+    QList<GitRefEntry> m_refs;
+    Task::Ptr m_fetchJob = nullptr;
+};
