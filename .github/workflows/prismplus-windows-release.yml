@@ -108,8 +108,10 @@ jobs:
             ## PrismPlus ${{ steps.version.outputs.tag }} (Windows x64)
 
             ### Highlights
-            - **Apple Liquid Glass Theming** (`Apple Glass (Dark)` and `Apple Glass (Light)`) with frosted glass instance cards, hover glows, and ambient mesh backdrop.
-            - **Git Repository Modpack Importer** (**Add Instance -> Git Repository**) supporting `prismpack.json`, unpacked Modrinth/CurseForge/Prism repos, `.mrpack` files, and raw `mods/` + `config/` repos.
+            - **One-Click Modpack Updates in Main Menu**: Added a **Check for Updates** button directly on the right-hand instance sidebar whenever a Modrinth, CurseForge, or Git modpack is selected — no more digging through menus.
+            - **In-Place Git Modpack Updater**: Switch branches/tags or pull the latest commit in-place while preserving `saves/`, `screenshots/`, and personal settings (with automatic migration for previously imported Git modpacks).
+            - **Built-in PrismPlus Auto-Updater**: Checks GitHub Releases on startup and prompts with one-click Portable `.zip` or Setup `.exe` updates.
+            - **Apple Liquid Glass Theming**: Frosted glass instance cards, ambient aurora backdrop, and fixed editable instance name label clipping in the right sidebar.
 
             ### Downloads
             - **Portable (Recommended)**: Download `PrismPlus-Windows-x64-Portable-${{ steps.version.outputs.tag }}.zip`, extract, and run `prismlauncher.exe`.

@@ -205,6 +205,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         Q_ASSERT(m_instanceInfoWidget != nullptr);
 
         m_instanceToolBarTopSeparator = ui->instanceToolBar->insertSeparator(ui->actionLaunchInstance);
+
+        m_actionCheckPackUpdates = new QAction(QIcon::fromTheme("checkupdate"), tr("Check for Updates"), this);
+        m_actionCheckPackUpdates->setToolTip(tr("Check for modpack updates for the selected instance."));
+        m_actionCheckPackUpdates->setVisible(false);
+        connect(m_actionCheckPackUpdates, &QAction::triggered, this, [this] {
+            if (m_selectedInstance && m_selectedInstance->isManagedPack()) {
+                APPLICATION->showInstanceWindow(m_selectedInstance, QStringLiteral("managed_pack"));
+            }
+        });
+        ui->instanceToolBar->addAction(m_actionCheckPackUpdates);
     }
 
     // set action menus
@@ -1872,6 +1882,12 @@ void MainWindow::setInstanceActionsEnabled(bool enabled)
     ui->actionDeleteInstance->setEnabled(enabled);
     ui->actionCopyInstance->setEnabled(enabled);
     ui->actionCreateInstanceShortcut->setEnabled(enabled);
+
+    const bool isManagedPack = enabled && m_selectedInstance && m_selectedInstance->isManagedPack();
+    if (m_actionCheckPackUpdates) {
+        m_actionCheckPackUpdates->setVisible(isManagedPack);
+        m_actionCheckPackUpdates->setEnabled(isManagedPack);
+    }
 }
 
 void MainWindow::refreshCurrentInstance()

@@ -251,6 +251,23 @@ QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
     background-color: #FFFFFF;
 }
 
+EditableLabel QTextEdit {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0px 4px;
+}
+
+EditableLabel QTextEdit:hover {
+    background-color: rgba(20, 35, 70, 0.06);
+    border: 1px solid rgba(20, 35, 70, 0.12);
+}
+
+EditableLabel QTextEdit:focus {
+    background-color: #FFFFFF;
+    border: 1px solid #007AFF;
+}
+
 QComboBox::drop-down {
     border: none;
     width: 24px;

@@ -30,7 +30,7 @@ class GitHubReleaseUpdater final : public ExternalUpdater {
     Q_OBJECT
 
    public:
-    static constexpr const char* kCurrentVersion = "1.1.0";
+    static constexpr const char* kCurrentVersion = "1.1.1";
     static constexpr const char* kGitHubRepo = "BryansGlizzy/PrismPlus";
 
     explicit GitHubReleaseUpdater(QWidget* parent = nullptr);

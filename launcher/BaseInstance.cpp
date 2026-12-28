@@ -122,6 +122,9 @@ BaseInstance::BaseInstance(SettingsObject* globalSettings, std::unique_ptr<Setti
     m_settings->registerSetting("linkedInstances", "[]");
     m_settings->registerSetting("shortcuts", QString());
     m_settings->registerSetting("uuid", QString());
+    m_settings->registerSetting("GitRepoUrl", QString());
+    m_settings->registerSetting("GitRepoRef", QString());
+    m_settings->registerSetting("GitRepoSubPath", QString());
 
     const auto savedUUID = m_settings->get("uuid").toString();
     if (savedUUID.isEmpty()) {
@@ -167,6 +170,13 @@ BaseInstance::BaseInstance(SettingsObject* globalSettings, std::unique_ptr<Setti
     m_settings->registerSetting("ManagedPackVersionID", "");
     m_settings->registerSetting("ManagedPackVersionName", "");
     m_settings->registerSetting("ManagedPackURL", "");
+
+    const QString gitRepoUrl = m_settings->get("GitRepoUrl").toString().trimmed();
+    if (!gitRepoUrl.isEmpty() && !m_settings->get("ManagedPack").toBool()) {
+        const QString gitRef = m_settings->get("GitRepoRef").toString().trimmed();
+        setManagedPack(QStringLiteral("git"), gitRepoUrl, name(), gitRef.isEmpty() ? QStringLiteral("HEAD") : gitRef,
+                       gitRef.isEmpty() ? QStringLiteral("default") : gitRef);
+    }
 
     m_settings->registerSetting("Profiler", "");
 }
